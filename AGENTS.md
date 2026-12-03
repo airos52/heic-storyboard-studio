@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application structure
+- Keep photo settings and geometry in `src/lib/photo-rules.ts`, browser conversion and exports in `src/lib/photo-processing.ts`, and workspace presentation in focused components; this separates testable rules from browser-only work.
+- Dynamically import HEIC decoding, PDF, and ZIP libraries inside browser event-driven functions; their heavyweight or browser-only code must not execute during SSR.
+- Keep photos in transient React state and release object URLs on removal and unmount; photo collections are intentionally session-only and never sent to a service.
