@@ -7,8 +7,8 @@ import { toast, Toaster } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PhotoCard } from "@/components/photo-card";
 import { DocumentSettingsPanel } from "@/components/document-settings";
-import { DEFAULT_SETTINGS, isSupportedFile } from "@/lib/photo-rules";
-import { convertPhoto, downloadJpeg, downloadPdf, downloadZip, type Photo } from "@/lib/photo-processing";
+import { DEFAULT_SETTINGS, photoErrorMessage } from "@/lib/photo-rules";
+import { convertPhoto, downloadJpeg, downloadPdf, downloadZip, isSupportedPhoto, type Photo } from "@/lib/photo-processing";
 
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
@@ -43,11 +43,16 @@ function Index() {
   const busy = Boolean(exporting);
 
   async function addFiles(files: File[]) {
-    const accepted = files.filter(file => {
-      if (isSupportedFile(file.name)) return true;
-      toast.error(`“${file.name}” isn't supported. Choose a HEIC, HEIF, JPG, or PNG file.`);
-      return false;
-    });
+    const checked = await Promise.all(files.map(async file => {
+      try {
+        if (await isSupportedPhoto(file)) return file;
+        toast.error(`“${file.name}” isn't supported. Choose a HEIC, HEIF, JPG, or PNG file.`);
+      } catch (error) {
+        toast.error(`Couldn't read “${file.name}”: ${photoErrorMessage(error)}`);
+      }
+      return null;
+    }));
+    const accepted = checked.filter((file): file is File => file !== null);
     const pending: Photo[] = accepted.map(file => ({ id: crypto.randomUUID(), name: file.name, source: null, url: "", width: 0, height: 0, description: "", status: "loading" }));
     setPhotos(current => [...current, ...pending]);
     // A bounded queue avoids overwhelming mobile memory during large HEIC batches.
@@ -68,10 +73,11 @@ function Index() {
             }
             return current.map(photo => photo.id === pendingPhoto.id ? { ...photo, ...converted, status: "ready" } : photo);
           });
-        } catch {
+        } catch (error) {
           if (!mounted.current) continue;
-          toast.error(`Couldn't read “${file.name}”. The file may be damaged or unsupported.`);
-          setPhotos(current => current.map(photo => photo.id === pendingPhoto.id ? { ...photo, status: "error", error: "This photo couldn't be converted." } : photo));
+          const message = photoErrorMessage(error);
+          toast.error(`Couldn't read “${file.name}”: ${message}`);
+          setPhotos(current => current.map(photo => photo.id === pendingPhoto.id ? { ...photo, status: "error", error: message } : photo));
         }
       }
     }

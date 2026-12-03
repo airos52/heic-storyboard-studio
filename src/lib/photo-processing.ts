@@ -1,4 +1,4 @@
-import { containImage, exportFilename, getPageDimensions, jpegQuality, type DocumentSettings } from "./photo-rules";
+import { containImage, exportFilename, getPageDimensions, imageHeaderType, isSupportedFile, jpegQuality, photoErrorMessage, type DocumentSettings } from "./photo-rules";
 
 export interface Photo {
   id: string;
@@ -22,14 +22,36 @@ async function loadImage(blob: Blob): Promise<HTMLImageElement> {
   } finally { URL.revokeObjectURL(url); }
 }
 
+async function readImageHeader(file: File) {
+  return imageHeaderType(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
+}
+export async function isSupportedPhoto(file: File) {
+  return isSupportedFile(file.name, file.type) || (await readImageHeader(file)) !== null;
+}
 export async function convertPhoto(file: File) {
   let source: Blob = file;
-  if (/\.(heic|heif)$/i.test(file.name)) {
-    const { default: heic2any } = await import("heic2any");
-    const decoded = await heic2any({ blob: file, toType: "image/jpeg", quality: 1 });
-    const first = Array.isArray(decoded) ? decoded[0] : decoded;
-    if (!first) throw new Error("This photo could not be decoded.");
-    source = first;
+  const headerType = await readImageHeader(file);
+  // Actual bytes take precedence over filenames and unreliable device MIME types.
+  const type = headerType || file.type.toLowerCase();
+  const browserReadable = type === "image/jpeg" || type === "image/jpg" || type === "image/png";
+  if (browserReadable) {
+    source = file.slice(0, file.size, type === "image/jpg" ? "image/jpeg" : type);
+  } else if (headerType === "image/heic" || /^image\/(heic|heif)(-sequence)?$/i.test(file.type) || /\.(heic|heif)$/i.test(file.name)) {
+    try {
+      const { default: heic2any } = await import("heic2any");
+      const decoded = await heic2any({ blob: file, toType: "image/jpeg", quality: 1 });
+      const first = Array.isArray(decoded) ? decoded[0] : decoded;
+      if (!first) throw new Error("This photo could not be decoded.");
+      source = first;
+    } catch (decoderError) {
+      // Safari may already decode the original, even when heic2any cannot.
+      try {
+        const image = await loadImage(file);
+        return { source: file, url: URL.createObjectURL(file), width: image.naturalWidth, height: image.naturalHeight };
+      } catch (browserError) {
+        throw new Error(`${photoErrorMessage(decoderError)} (Browser fallback: ${photoErrorMessage(browserError)})`);
+      }
+    }
   }
   const image = await loadImage(source);
   return { source, url: URL.createObjectURL(source), width: image.naturalWidth, height: image.naturalHeight };
