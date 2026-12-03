@@ -33,3 +33,5 @@ use the editor.
 - Keep photo settings and geometry in `src/lib/photo-rules.ts`, browser conversion and exports in `src/lib/photo-processing.ts`, and workspace presentation in focused components; this separates testable rules from browser-only work.
 - Dynamically import HEIC decoding, PDF, and ZIP libraries inside browser event-driven functions; their heavyweight or browser-only code must not execute during SSR.
 - Keep photos in transient React state and release object URLs on removal and unmount; photo collections are intentionally session-only and never sent to a service.
+- Decode HEIF natively first, then lazy-load the bundled libheif WASM module through `src/lib/heif-decoder.ts`; selecting the primary image and freeing handles/context avoids retained decoder allocations.
+- Normalize every imported image to a bounded JPEG canvas and decode upload batches serially; releasing bitmaps and canvas backing stores reduces peak memory for large camera photos.

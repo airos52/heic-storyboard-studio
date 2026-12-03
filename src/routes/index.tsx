@@ -46,7 +46,7 @@ function Index() {
     const checked = await Promise.all(files.map(async file => {
       try {
         if (await isSupportedPhoto(file)) return file;
-        toast.error(`“${file.name}” isn't supported. Choose a HEIC, HEIF, JPG, or PNG file.`);
+        toast.error(`“${file.name}” isn't supported. Choose a HEIC, HEIF, JPG, PNG, or WebP file.`);
       } catch (error) {
         toast.error(`Couldn't read “${file.name}”: ${photoErrorMessage(error)}`);
       }
@@ -64,7 +64,7 @@ function Index() {
         const pendingPhoto = pending[position];
         if (!file || !pendingPhoto) continue;
         try {
-          const converted = await convertPhoto(file);
+          const converted = await convertPhoto(file, settings.quality);
           if (!mounted.current) { URL.revokeObjectURL(converted.url); continue; }
           liveUrls.current.add(converted.url);
           setPhotos(current => {
@@ -81,7 +81,7 @@ function Index() {
         }
       }
     }
-    await Promise.all([worker(), worker()]);
+    await worker();
   }
   function removePhoto(id: string) {
     const photo = photos.find(item => item.id === id);
@@ -130,13 +130,13 @@ function Index() {
         </div>
         <div className="workspace-columns">
           <section className="min-w-0" aria-label="Photo workspace">
-            <input ref={fileInput} className="hidden" type="file" multiple accept=".heic,.heif,.jpg,.jpeg,.png" aria-label="Upload photos" onChange={e => { if (e.target.files) void addFiles(Array.from(e.target.files)); e.target.value = ""; }} disabled={busy} />
+            <input ref={fileInput} className="hidden" type="file" multiple accept=".heic,.heif,.jpg,.jpeg,.png,.webp,image/heic,image/heif,image/jpeg,image/png,image/webp" aria-label="Upload photos" onChange={e => { if (e.target.files) void addFiles(Array.from(e.target.files)); e.target.value = ""; }} disabled={busy} />
             <div className={`upload-zone flex flex-col items-center justify-center rounded-lg px-5 py-7 text-center ${over ? "is-over" : ""} ${photos.length ? "has-photos" : ""}`} onDragOver={e => e.preventDefault()} onDragEnter={e => { e.preventDefault(); dragDepth.current++; setOver(true); }} onDragLeave={() => { dragDepth.current--; if (dragDepth.current <= 0) setOver(false); }} onDrop={dropFiles}>
               {!photos.length && <div className="upload-art" aria-hidden="true"><span className="upload-sheet back"><FileImage className="size-7 text-muted-foreground" strokeWidth={1.3} /></span><span className="upload-sheet front"><FileImage className="size-8" strokeWidth={1.3} /></span><span className="upload-add"><Plus className="size-4" /></span></div>}
               <h2 className="text-base font-semibold">{over ? "Drop your photos here" : photos.length ? "Make room for more moments" : "Drop your photos here"}</h2>
               <p className="mb-5 mt-1.5 text-xs text-muted-foreground">or pick a few from your device</p>
               <Button variant="outline" className="h-10 border-border px-5 text-xs" disabled={busy} onClick={() => fileInput.current?.click()}><Plus className="size-4" /> {photos.length ? "Add more photos" : "Choose photos"}<ArrowUpRight className="ml-2 size-3.5 text-muted-foreground" /></Button>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[10px] text-muted-foreground"><span>HEIC</span><span className="text-border">/</span><span>HEIF</span><span className="text-border">/</span><span>JPG</span><span className="text-border">/</span><span>PNG</span><span className="mx-1 text-border">·</span><span>Multiple files welcome</span></div>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[10px] text-muted-foreground"><span>HEIC</span><span className="text-border">/</span><span>HEIF</span><span className="text-border">/</span><span>JPG</span><span className="text-border">/</span><span>PNG</span><span className="text-border">/</span><span>WebP</span><span className="mx-1 text-border">·</span><span>Multiple files welcome</span></div>
             </div>
             <div className="mb-4 mt-7 flex items-center justify-between gap-3"><div className="flex items-center gap-2.5"><Images className="size-4 text-muted-foreground" /><h2 className="text-sm font-semibold">Your photo collection</h2><span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">{photos.length}</span></div><Button variant="ghost" size="sm" className="text-[11px] text-muted-foreground" disabled={!photos.length || busy} onClick={clearPhotos}><Trash2 className="size-3" /> Clear all</Button></div>
             {!photos.length ? <div className="empty-collection rounded-lg border border-border/70 bg-canvas/60"><div className="empty-tiles" aria-hidden="true"><span><FileImage className="size-5" strokeWidth={1} /></span><span><FileImage className="size-5" strokeWidth={1} /></span><span><FileImage className="size-5" strokeWidth={1} /></span></div><p className="text-xs font-medium text-muted-foreground">A blank canvas, for now.</p><p className="mt-1.5 text-[11px] text-muted-foreground">Your photos will feel right at home here.</p></div> : <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={reorder}><SortableContext items={photos.map(photo => photo.id)} strategy={rectSortingStrategy}><div className="photo-grid">{photos.map((photo, index) => <PhotoCard key={photo.id} photo={photo} index={index} total={photos.length} busy={busy} onRemove={() => removePhoto(photo.id)} onDescription={description => setPhotos(current => current.map(item => item.id === photo.id ? { ...item, description } : item))} onMove={offset => movePhoto(photo.id, offset)} onDownload={() => void runExport("jpeg", photo)} />)}</div></SortableContext></DndContext>}

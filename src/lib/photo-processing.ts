@@ -1,4 +1,4 @@
-import { containImage, exportFilename, getPageDimensions, imageHeaderType, isSupportedFile, jpegQuality, photoErrorMessage, type DocumentSettings } from "./photo-rules";
+import { containImage, exportFilename, getPageDimensions, imageHeaderType, isSupportedFile, jpegQuality, normalizedDimensions, photoErrorMessage, type DocumentSettings } from "./photo-rules";
 
 export interface Photo {
   id: string;
@@ -28,50 +28,80 @@ async function readImageHeader(file: File) {
 export async function isSupportedPhoto(file: File) {
   return isSupportedFile(file.name, file.type) || (await readImageHeader(file)) !== null;
 }
-export async function convertPhoto(file: File) {
-  let source: Blob = file;
+async function normalizeJpeg(image: CanvasImageSource, width: number, height: number, quality: number) {
+  const size = normalizedDimensions(width, height);
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Your browser could not process this image.");
+    // JPEG has no alpha; flatten transparent pixels onto paper white.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, size.width, size.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(image, 0, 0, size.width, size.height);
+    const source = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("JPEG normalization failed.")), "image/jpeg", jpegQuality(quality));
+    });
+    return { source, ...size };
+  } finally { canvas.width = 0; canvas.height = 0; }
+}
+
+async function normalizeNative(file: Blob, quality: number) {
+  const bitmap = await createImageBitmap(file);
+  try { return await normalizeJpeg(bitmap, bitmap.width, bitmap.height, quality); }
+  finally { bitmap.close(); }
+}
+
+async function normalizeHeif(file: File, quality: number) {
+  let nativeError: unknown;
+  try { return await normalizeNative(file, quality); }
+  catch (error) { nativeError = error; }
+  const canvas = document.createElement("canvas");
+  try {
+    const { decodeHeif } = await import("./heif-decoder");
+    const pixels = await decodeHeif(file);
+    canvas.width = pixels.width;
+    canvas.height = pixels.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Your browser could not process this image.");
+    ctx.putImageData(pixels, 0, 0);
+    return await normalizeJpeg(canvas, pixels.width, pixels.height, quality);
+  } catch (error) {
+    throw new Error(`Native decode: ${photoErrorMessage(nativeError)} (libheif: ${photoErrorMessage(error)})`);
+  } finally { canvas.width = 0; canvas.height = 0; }
+}
+
+export async function convertPhoto(file: File, quality = 85) {
   const headerType = await readImageHeader(file);
   // Actual bytes take precedence over filenames and unreliable device MIME types.
   const type = headerType || file.type.toLowerCase();
-  const browserReadable = type === "image/jpeg" || type === "image/jpg" || type === "image/png";
-  if (browserReadable) {
-    source = file.slice(0, file.size, type === "image/jpg" ? "image/jpeg" : type);
-  } else if (headerType === "image/heic" || /^image\/(heic|heif)(-sequence)?$/i.test(file.type) || /\.(heic|heif)$/i.test(file.name)) {
+  const browserReadable = ["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(type);
+  const heif = !browserReadable && (headerType === "image/heic" || /^image\/(heic|heif)(-sequence)?$/i.test(file.type) || /\.(heic|heif)$/i.test(file.name));
+  let normalized: { source: Blob; width: number; height: number };
+  if (heif) {
+    normalized = await normalizeHeif(file, quality);
+  } else {
+    let source: Blob = file;
+    if (browserReadable) {
+      source = file.slice(0, file.size, type === "image/jpg" ? "image/jpeg" : type);
+    }
     try {
-      const { default: heic2any } = await import("heic2any");
-      const decoded = await heic2any({ blob: file, toType: "image/jpeg", quality: 1 });
-      const first = Array.isArray(decoded) ? decoded[0] : decoded;
-      if (!first) throw new Error("This photo could not be decoded.");
-      source = first;
-    } catch (decoderError) {
-      // Safari may already decode the original, even when heic2any cannot.
-      try {
-        const image = await loadImage(file);
-        return { source: file, url: URL.createObjectURL(file), width: image.naturalWidth, height: image.naturalHeight };
-      } catch (browserError) {
-        throw new Error(`${photoErrorMessage(decoderError)} (Browser fallback: ${photoErrorMessage(browserError)})`);
-      }
+      normalized = await normalizeNative(source, quality);
+    } catch {
+      const image = await loadImage(source);
+      normalized = await normalizeJpeg(image, image.naturalWidth, image.naturalHeight, quality);
     }
   }
-  const image = await loadImage(source);
-  return { source, url: URL.createObjectURL(source), width: image.naturalWidth, height: image.naturalHeight };
+  return { ...normalized, url: URL.createObjectURL(normalized.source) };
 }
 
 export async function encodeJpeg(photo: Photo, quality: number) {
   if (!photo.source) throw new Error("This photo is not ready yet.");
   const image = await loadImage(photo.source);
-  const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Your browser could not process this image.");
-  // JPEG has no alpha; flatten transparent PNG pixels onto paper white.
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(image, 0, 0);
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("JPEG conversion failed.")), "image/jpeg", jpegQuality(quality));
-  });
+  return (await normalizeJpeg(image, image.naturalWidth, image.naturalHeight, quality)).source;
 }
 export function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
